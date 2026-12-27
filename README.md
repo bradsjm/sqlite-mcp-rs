@@ -1,51 +1,58 @@
+<div align="center">
+
 # sqlite-mcp-rs
 
-A bounded Model Context Protocol (MCP) server for SQLite with stdio (default) and optional HTTP transport. It supports both ephemeral in-memory databases and persisted databases, and provides typed tools for database lifecycle, query/execute operations, batch writes, data import, cursor-based pagination, and optional vector search.
+**Query SQLite, import data, and queue jobs from your MCP client.**
 
-## Features
+[![npm version](https://img.shields.io/npm/v/@bradsjm/sqlite-mcp-rs)](https://www.npmjs.com/package/@bradsjm/sqlite-mcp-rs)
+[![GitHub release](https://img.shields.io/github/v/release/bradsjm/sqlite-mcp-rs)](https://github.com/bradsjm/sqlite-mcp-rs/releases/latest)
+[![Integration checks](https://img.shields.io/github/actions/workflow/status/bradsjm/sqlite-mcp-rs/integration.yml)](https://github.com/bradsjm/sqlite-mcp-rs/actions/workflows/integration.yml)
+[![License](https://img.shields.io/github/license/bradsjm/sqlite-mcp-rs)](LICENSE)
 
-- **Bounded SQL execution**: strict limits for statement length, row count, and response bytes
-- **Safe-by-default policy**: blocks `ATTACH` and `LOAD_EXTENSION`, confirms destructive batch operations
-- **Typed MCP contracts**: structured request/response schemas and consistent tool envelopes
-- **Cursor pagination**: resumable `sql_query` with TTL and bounded cursor capacity
-- **Ephemeral + persisted support**: open/list/close in-memory (ephemeral) and file-backed (persisted) SQLite databases
-- **Import support**: ingest CSV or JSON rows into validated table/column targets
-- **Lightweight queue primitives**: push JSON jobs and long-poll for new rows over MCP/HTTP
-- **Optional vector search**: sqlite-vec collections with embedding and optional reranking (`vector` feature)
+[Install](#install) · [Quick Start](#quick-start) · [Tools](#tools) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
-## Installation
+<img src="docs/query.svg" width="100%" alt="sql_query runs SELECT 6 * 7 AS answer and returns a row with answer: 42.">
 
-Choose one of the following based on your environment.
+</div>
 
-### Using NPX
+## Install
 
-If this package is published to npm:
+With Node.js 16 or later and npm, run the server over standard input and output (stdio):
 
 ```bash
-npx @bradsjm/sqlite-mcp-rs@latest
+npx -y @bradsjm/sqlite-mcp-rs@latest
 ```
 
-Or install globally:
+The server waits for Model Context Protocol (MCP) messages, not SQL commands.
+If your client starts the server, skip the manual launch and use the configuration below.
+
+<details>
+<summary>Install globally with npm</summary>
 
 ```bash
 npm install -g @bradsjm/sqlite-mcp-rs
 sqlite-mcp-rs
 ```
 
-### Using Docker
+Use `sqlite-mcp-rs --help` to list the command-line options.
 
-Local stdio transport with latest image:
+</details>
+
+<details>
+<summary>Run with Docker</summary>
+
+The published image uses glibc and supports local embeddings and reranking.
+Omit `--env-file .env` if you do not have a settings file.
 
 ```bash
 docker run --rm -i --env-file .env ghcr.io/bradsjm/sqlite-mcp-rs:latest
 ```
 
-The published Docker image uses a glibc runtime and includes local embedding/reranking support.
-
-Run over HTTP transport:
+For HTTP, publish the port on the host's loopback interface:
 
 ```bash
-docker run --rm -i --env-file .env ghcr.io/bradsjm/sqlite-mcp-rs:latest -- --transport http --host localhost --port 3000
+docker run --rm --env-file .env -p 127.0.0.1:3000:3000 \
+  ghcr.io/bradsjm/sqlite-mcp-rs:latest --transport http --host 0.0.0.0 --port 3000
 ```
 
 Build locally:
@@ -55,7 +62,12 @@ docker build -t sqlite-mcp-rs .
 docker run --rm -i --env-file .env sqlite-mcp-rs
 ```
 
-### From Source
+</details>
+
+<details>
+<summary>Build from source with Rust 1.94 or later</summary>
+
+From the repository root, install the binary:
 
 ```bash
 cargo install --path .
@@ -67,50 +79,137 @@ Or run directly:
 cargo run
 ```
 
-Run over HTTP transport:
-
-```bash
-cargo run -- --transport http --host localhost --port 3000
-```
+</details>
 
 ## Quick Start
 
-### Configure MCP
-
-Use this MCP configuration template and set the **optional** environment value for persisted databases.
+Add this entry to a client that uses `mcpServers`, then reconnect. No database file is required.
 
 ```json
 {
   "mcpServers": {
     "sqlite": {
       "command": "npx",
-      "args": ["-y", "@bradsjm/sqlite-mcp-rs@latest"],
-      "env": {
-        "SQLITE_PERSIST_ROOT": "/absolute/path/to/sqlite-data",
-      }
+      "args": ["-y", "@bradsjm/sqlite-mcp-rs@latest"]
     }
   }
 }
 ```
 
-### Transport Options
+Ask your agent to run these tools in order:
 
-The server supports:
+| Tool | Arguments | Expected Result |
+| --- | --- | --- |
+| `db_open` | `{"mode":"memory"}` | The `default` database is active. |
+| `sql_query` | `{"sql":"SELECT 6 * 7 AS answer"}` | `data.rows` contains `{"answer":42}`. |
 
-- `--transport stdio` (default)
-- `--transport http --host localhost --port 3000`
+> [!TIP]
+> To keep data after the server stops, set [`SQLITE_PERSIST_ROOT`](#configuration) and open a file with `mode: "persist"`.
 
-When HTTP transport is enabled, expose and connect to:
+## Tools
 
-```text
-http://<host>:<port>/mcp
+The server limits SQL length, result rows, response bytes, and database size.
+See the [tool contract](docs/tool-contract.md) for typed requests, responses, and validation rules.
+
+### Database Tools
+
+| Tool | Purpose |
+|------|---------|
+| `db_open` | Open an in-memory or file-backed database and make it active |
+| `db_list` | List open handles and database files under `SQLITE_PERSIST_ROOT` |
+| `db_close` | Close a database handle and invalidate related cursors |
+
+### SQL Tools
+
+| Tool | Purpose |
+|------|---------|
+| `sql_query` | Execute one read-only statement with bounded results and optional cursor continuation |
+| `sql_execute` | Execute one non-read statement and return write metadata |
+| `sql_batch` | Execute multiple write statements with optional transaction and destructive guard |
+| `db_import` | Import CSV/JSON rows into a table |
+
+### Queue Tools
+
+| Tool | Purpose |
+|------|---------|
+| `queue_push` | Insert a JSON job into a named queue |
+| `queue_wait` | Wait for a new job or include existing jobs with `include_existing=true` |
+
+### Vector Tools
+
+These tools require the `vector` feature. See [Vector Search](#vector-search) for build options.
+
+| Tool | Purpose |
+|------|---------|
+| `vector_status` | Check vector runtime readiness and optionally prewarm models |
+| `vector_collection_create` | Create vector collection backing tables |
+| `vector_collection_list` | List vector collections and metadata |
+| `vector_upsert` | Insert or update documents and their embeddings |
+| `vector_search` | Run semantic KNN search with optional reranking |
+
+<details>
+<summary>Response format and pagination</summary>
+
+Successful calls return a summary, tool-specific data, and a UTC timestamp.
+Some responses also include `hints` for the next tool call.
+
+```json
+{
+  "summary": "Human-readable outcome",
+  "data": {},
+  "_meta": {
+    "now_utc": "2026-03-02T00:00:00Z"
+  }
+}
 ```
 
-HTTP connections are not isolated by session for database handles. All HTTP clients in one server process share the same `SQLITE_PERSIST_ROOT` and the same in-process registry, so they can open and use the same persisted database file at the same time.
+If `sql_query` returns `data.next_cursor`, pass its value as `cursor` on the next call.
+Omit `sql` and `params`. The server limits the number of cursors and expires them after a configured interval.
 
-### Core Environment Variables
+</details>
 
-Defaults are shown below.
+## Policy and Safety
+
+- `sql_query` accepts exactly one read-only statement.
+- `sql_execute` and `sql_batch` reject read statements.
+- `ATTACH` and `LOAD_EXTENSION` are blocked.
+- Destructive batch writes require `confirm_destructive=true`.
+- Writes to internal table `_vector_collections` are blocked from generic SQL tools.
+- `queue_wait` defaults to `include_existing=false` so callers wait for new rows unless they opt in.
+
+## Configuration
+
+By default, the server uses stdio and allows only in-memory databases.
+For file storage, add an `env` object next to `args` in the client configuration:
+
+```json
+{
+  "env": {
+    "SQLITE_PERSIST_ROOT": "/absolute/path/to/sqlite-data"
+  }
+}
+```
+
+Replace the example path with your data directory.
+Call `db_open` with `{"db_id":"notes","mode":"persist","path":"notes.db"}`.
+The file must stay inside the configured directory.
+
+### HTTP Transport
+
+Use `--transport stdio` for the default transport. To start an HTTP server from source, run:
+
+```bash
+cargo run -- --transport http --host localhost --port 3000
+```
+
+Connect to `http://localhost:3000/mcp`. For other hosts or ports, use `http://<host>:<port>/mcp`.
+
+> [!WARNING]
+> HTTP sessions do not isolate database handles. All clients in one server process share the same
+> handle registry and `SQLITE_PERSIST_ROOT`. They can use the same database file at the same time.
+
+<details>
+<summary>Server limits, logging, and queue defaults</summary>
 
 ```bash
 SQLITE_PERSIST_ROOT=                       # optional; if unset, only ephemeral (memory) databases are allowed
@@ -130,9 +229,14 @@ SQLITE_QUEUE_POLL_INTERVAL_MS_MIN=50
 SQLITE_QUEUE_POLL_INTERVAL_MS_MAX=5000
 ```
 
-### Vector Feature (Optional)
+</details>
 
-Build/run with vector collection support:
+### Vector Search
+
+<details>
+<summary>Build options, model settings, and platform requirements</summary>
+
+Run with sqlite-vec collection support:
 
 ```bash
 cargo run --features vector
@@ -155,7 +259,6 @@ SQLITE_MAX_RERANK_FETCH_K=500
 Local embedding environment variables (`local-embeddings` feature only):
 Reranking is opt-in: leave all `SQLITE_RERANKER_*` keys empty to disable it.
 
-
 ```bash
 SQLITE_EMBEDDING_PROVIDER=fastembed
 SQLITE_EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
@@ -165,82 +268,19 @@ SQLITE_RERANKER_MODEL=                     # leave empty to keep reranking disab
 SQLITE_RERANKER_CACHE_DIR=                 # optional
 ```
 
-## Tool Reference
+The Linux GNU npm packages include local embeddings and reranking and require glibc 2.28 or later.
+Linux musl release binaries and npm packages include only the `vector` feature.
 
-All tools return a consistent envelope:
-
-```json
-{
-  "summary": "Human-readable outcome",
-  "data": {},
-  "_meta": {
-    "now_utc": "2026-03-02T00:00:00Z"
-  }
-}
-```
-
-### Database Tools
-
-| Tool | Purpose |
-|------|---------|
-| `db_open` | Open and activate memory or persisted database handle |
-| `db_list` | List active/open handles and discovered persisted databases |
-| `db_close` | Close a database handle and invalidate related cursors |
-
-### SQL Tools
-
-| Tool | Purpose |
-|------|---------|
-| `sql_query` | Execute one read-only statement with bounded results and optional cursor continuation |
-| `sql_execute` | Execute one non-read statement and return write metadata |
-| `sql_batch` | Execute multiple write statements with optional transaction and destructive guard |
-| `db_import` | Import CSV/JSON rows into a table |
-
-### Queue Tools
-
-| Tool | Purpose |
-|------|---------|
-| `queue_push` | Insert a JSON job into a named queue |
-| `queue_wait` | Long-poll for the next visible job after a caller baseline |
-
-### Vector Tools (`vector` feature)
-
-| Tool | Purpose |
-|------|---------|
-| `vector_status` | Check vector runtime readiness and optionally prewarm models |
-| `vector_collection_create` | Create vector collection backing tables |
-| `vector_collection_list` | List vector collections and metadata |
-| `vector_upsert` | Upsert embedded vector documents |
-| `vector_search` | Run semantic KNN search with optional reranking |
-
-For full schemas and validation rules, see `docs/tool-contract.md`.
-
-## Policy and Safety
-
-- `sql_query` accepts exactly one read-only statement.
-- `sql_execute` and `sql_batch` reject read statements.
-- `ATTACH` and `LOAD_EXTENSION` are blocked.
-- Destructive batch writes require `confirm_destructive=true`.
-- Writes to internal table `_vector_collections` are blocked from generic SQL tools.
-- `queue_wait` defaults to `include_existing=false` so callers wait for new rows unless they opt in.
+</details>
 
 ## Troubleshooting
 
-### Persisted mode rejected
-
-If `db_open` with `mode="persist"` fails, ensure `SQLITE_PERSIST_ROOT` is set.
-
-### Query blocked by policy
-
-If you see blocked SQL errors, remove `ATTACH` / `LOAD_EXTENSION` or use allowed statements.
-
-### Batch rejected as destructive
-
-For `DROP`, `TRUNCATE`, or `DELETE` without `WHERE`, set `confirm_destructive=true`.
-
-### Vector tools unavailable
-
-Run with `--features vector` for collection support, and `--features "vector local-embeddings"` for local embedding/reranking. Linux GNU npm payloads include local embedding/reranking and require glibc 2.28 or newer; Linux musl release and npm payloads remain vector-only.
+| Symptom | What to Check |
+| --- | --- |
+| `db_open` rejects persisted mode | Set `SQLITE_PERSIST_ROOT` and supply a path inside it. |
+| SQL policy blocks a query | Remove `ATTACH` or `LOAD_EXTENSION`. Use `sql_query` only for reads. |
+| A batch needs confirmation | Review `DROP`, `TRUNCATE`, or `DELETE` without `WHERE` before setting `confirm_destructive=true`. |
+| Vector tools are missing | Check the [build features and platform requirements](#vector-search). |
 
 ## Development
 
@@ -250,7 +290,10 @@ Run unit tests:
 cargo test
 ```
 
-Run integration checks against MCP Inspector:
+<details>
+<summary>Run MCP Inspector checks and test vector models</summary>
+
+Use Node.js and npx to run MCP Inspector over stdio:
 
 ```bash
 bash scripts/test-sqlite-mcp-inspector.sh cargo run --
@@ -279,11 +322,11 @@ SQLITE_INSPECTOR_VECTOR_MODE=local \
 ```
 
 Pull requests and pushes to `main` run the deterministic Rust and MCP matrix in
-`.github/workflows/integration.yml`. The network-dependent real-model flow runs
-weekly or on demand through `.github/workflows/model-integration.yml`.
+[integration.yml](.github/workflows/integration.yml). The network-dependent real-model flow runs
+on demand through [model-integration.yml](.github/workflows/model-integration.yml).
 
-Show CLI help:
+</details>
 
-```bash
-sqlite-mcp-rs --help
-```
+## License
+
+[MIT](LICENSE) · [Back to top](#sqlite-mcp-rs)

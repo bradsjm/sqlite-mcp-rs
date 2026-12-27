@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 132" role="img" aria-labelledby="title">
+  <title id="title">sql_query runs SELECT 6 * 7 AS answer and returns a row with answer: 42.</title>
+  <rect width="800" height="132" rx="12" fill="#102731"/>
+  <path d="M28 66H772" stroke="#39525c"/>
+  <g font-family="monospace" font-size="26" fill="#f4fafc">
+    <g fill="#8fe4d2" font-weight="bold">
+      <text x="30" y="43">sql_query</text>
+      <text x="30" y="109">data.rows</text>
+    </g>
+    <text x="218" y="43"><tspan fill="#93ceff">SELECT</tspan> 6 * 7 <tspan fill="#93ceff">AS</tspan> answer</text>
+    <text x="218" y="109">[{<tspan fill="#ffdb96">"answer"</tspan>: 42}]</text>
+  </g>
+</svg>
