@@ -1,11 +1,11 @@
 name: Publish Docker Image
 
 on:
-  workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
-  packages: write
 
 env:
   REGISTRY: ghcr.io
@@ -13,6 +13,7 @@ env:
 
 jobs:
   meta:
+    if: github.event.release.author.login == 'bradsjm-releases[bot]' && !github.event.release.prerelease
     runs-on: ubuntu-24.04
     outputs:
       tags: ${{ steps.meta.outputs.tags }}
@@ -20,6 +21,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - id: version
         name: Resolve package version tag
@@ -35,8 +38,8 @@ jobs:
             }
           ' Cargo.toml)
 
-          if [ -z "$VERSION" ]; then
-            echo "Failed to read [package].version from Cargo.toml"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "Expected a stable release tag matching Cargo.toml" >&2
             exit 1
           fi
 
@@ -52,6 +55,9 @@ jobs:
             type=raw,value=latest
 
   build-amd64:
+    permissions:
+      contents: read
+      packages: write
     needs: meta
     runs-on: ubuntu-24.04
     outputs:
@@ -91,6 +97,9 @@ jobs:
           docker run --rm "${IMAGE_NAME}@${{ steps.build.outputs.digest }}" --help >/dev/null
 
   build-arm64:
+    permissions:
+      contents: read
+      packages: write
     needs: meta
     runs-on: ubuntu-24.04-arm
     outputs:
@@ -130,6 +139,10 @@ jobs:
           docker run --rm "${IMAGE_NAME}@${{ steps.build.outputs.digest }}" --help >/dev/null
 
   manifest:
+    concurrency: publish-ghcr
+    permissions:
+      contents: read
+      packages: write
     needs:
       - meta
       - build-amd64
@@ -149,12 +162,15 @@ jobs:
       - name: Create and push manifests
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           TAGS: ${{ needs.meta.outputs.tags }}
           AMD_DIGEST: ${{ needs.build-amd64.outputs.digest }}
           ARM_DIGEST: ${{ needs.build-arm64.outputs.digest }}
         run: |
           set -euo pipefail
 
+          # Refuse stale reruns before changing latest.
+          test "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" = "$GITHUB_REF_NAME"
           while IFS= read -r tag; do
             [ -z "$tag" ] && continue
 

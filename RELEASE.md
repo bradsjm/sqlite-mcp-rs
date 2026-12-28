@@ -6,7 +6,7 @@ This document defines the release system for `sqlite-mcp-rs`.
 
 The current release design is optimized for these requirements:
 
-- manual releases only
+- automated releases from checked, up-to-date pull requests
 - one source of truth for the release version: `[package].version` in `Cargo.toml`
 - one user-facing npm package name
 - native binaries for macOS, Windows, and Linux
@@ -39,24 +39,30 @@ Docker workflow images:
 
 These rules are the important part to copy into other MCP repositories.
 
-### 1. Keep releases manual
+### 1. Release from conventional commits
 
-Only `workflow_dispatch` can publish from these workflows:
+Use the PR title as the squash commit subject. `fix:` and `fix(deps):` request a patch release, `feat:` requests a minor release, and `feat!:` or a `BREAKING CHANGE:` footer requests a major release. Docs, CI, and test changes alone do not request a release. Do not bump versions or push tags by hand.
 
-- `.github/workflows/release.yml`
-- `.github/workflows/publish-docker.yml`
+On `main`, Release Please uses the Rust strategy to update `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, and `.release-please-manifest.json` in one PR and enables auto-merge. GitHub squash-merges the PR after required checks pass. The next Release Please run on `main` creates the `vX.Y.Z` tag and GitHub release. Only stable releases published by `bradsjm-releases[bot]` with tags matching `vX.Y.Z` from `Cargo.toml` can publish npm packages, release assets, and Docker images.
+
+To activate automated releases, install the release app for this repository with read/write access to Contents, Issues, and Pull requests. Set the Actions secret `RELEASE_APP_PRIVATE_KEY`. Confirm npm Trusted Publishing for `release.yml`, set the Actions variable `RELEASE_APP_CLIENT_ID`, and run the `Release Please` workflow on `main`. Remove `RELEASE_APP_CLIENT_ID` to pause new releases. Cancel pending auto-merges and running publishers separately.
+
+Renovate groups and auto-merges compatible minor and patch updates on Mondays (UTC) after 7 days.
+Routine major updates require Dependency Dashboard approval. Major updates, Cargo 0.x minor updates,
+and Cargo 0.0.x patch updates stay ungrouped and require manual merge. Security updates skip the
+Monday schedule, update groups, the 7-day wait, and Dependency Dashboard approval, but keep the same merge rules.
 
 On pull requests, `.github/workflows/release.yml` builds all seven archives and runs the npm smoke tests without publishing.
 On pull requests, `.github/workflows/integration.yml` builds and smoke-tests both Docker images locally on native runners without pushing.
 The `Release checks` job runs on pull requests and requires validation, archive builds, and npm smoke tests to pass.
-Real-model tests (`smoke-gnu-model`) run only on `workflow_dispatch` before `publish`.
+Real-model tests (`smoke-gnu-model`) run only on releases before `publish`.
 
 ### 2. Derive the version once from `Cargo.toml`
 
-Both workflows parse `[package].version` from `Cargo.toml` with the same `awk` logic and derive:
+Both `.github/workflows/release.yml` and `.github/workflows/publish-docker.yml` parse `[package].version` from `Cargo.toml` with the same `awk` logic and verify that release tags match `vX.Y.Z`:
 
-- `version`: raw crate version, for example `0.2.0`
-- `tag`: git-style release tag, for example `v0.2.0`
+- `version`: raw crate version, for example `0.2.0` (`release.yml`)
+- `tag`: git-style release tag, for example `v0.2.0` (`publish-docker.yml`)
 
 Do not add a second version source in workflow inputs, npm metadata, or Docker tags. That creates drift.
 
@@ -115,7 +121,10 @@ That keeps `release.yml` focused on release artifacts and keeps Docker publishin
 
 | File | Responsibility |
 | --- | --- |
-| `.github/workflows/release.yml` | builds release archives, builds npm tarballs, runs smoke tests, creates GitHub release, publishes npm |
+| `.github/workflows/release-please.yml` | runs Release Please on `main`, enables release PR auto-merge, and creates GitHub releases |
+| `release-please-config.json` | configures Release Please for the Rust package |
+| `.release-please-manifest.json` | tracks the last released version for Release Please |
+| `.github/workflows/release.yml` | builds release archives, builds npm tarballs, runs smoke tests, uploads assets, and publishes npm |
 | `.github/workflows/publish-docker.yml` | builds and publishes multi-arch GHCR images |
 | `.github/workflows/init-npm-placeholder.yml` | creates the initial npm package so Trusted Publishing can be configured |
 | `Dockerfile` | multi-stage Docker image build used by pull-request checks and Docker publishing |
@@ -139,8 +148,8 @@ Source: `.github/workflows/release.yml`
 2. `validate`
 3. `build-release-artifacts`
 4. `package-npm`
-5. `smoke-npm-native`, `smoke-npm-musl`, and `smoke-gnu-model` (`workflow_dispatch` only)
-6. `release-checks` (`pull_request` only) or `publish` (`workflow_dispatch` only)
+5. `smoke-npm-native`, `smoke-npm-musl`, and `smoke-gnu-model` (releases only)
+6. `release-checks` (`pull_request` only) or `publish` (releases only)
 
 ### `version`
 
@@ -148,7 +157,7 @@ Purpose:
 
 - checkout the repository
 - read `Cargo.toml`
-- export `version` and `tag`
+- export `version` and verify the tag on releases
 
 This job must remain small and deterministic because every publish step depends on it.
 
@@ -217,7 +226,7 @@ That keeps npm and GitHub release payloads consistent.
 
 `smoke-npm-musl` repeats the Linux install with both payloads inside matching-architecture `node:24-alpine` containers and asserts the runtime selects musl.
 
-On `workflow_dispatch`, `smoke-gnu-model` extracts the exact GNU npm payload on both Linux architectures and runs the existing local-model inspector suite through Rocky Linux 8. Publication remains blocked until ONNX Runtime, embeddings, similarity search, and reranking succeed at the glibc floor.
+On releases, `smoke-gnu-model` extracts the exact GNU npm payload on both Linux architectures and runs the existing local-model inspector suite through Rocky Linux 8. Asset and npm publication remain blocked until ONNX Runtime, embeddings, similarity search, and reranking succeed at the glibc floor.
 
 Windows arm64 is not part of the release or smoke matrix.
 
@@ -226,17 +235,17 @@ Windows arm64 is not part of the release or smoke matrix.
 Purpose:
 
 - download all release archives and npm tarballs
+- download any archives already uploaded to the GitHub release before writing checksums
 - write unified release checksums with `scripts/write_checksums.py`
 - verify all expected release files exist
-- write release notes
-- publish npm tarballs
-- create the GitHub release with `gh release create`
+- upload missing archives, then checksums, to the existing GitHub release
+- publish platform tarballs under platform-specific npm tags, then the meta package under `latest`
 
-Publish order is intentional:
-
-1. publish all platform tarballs first
-2. publish the meta tarball last
-3. create the GitHub release after npm publishing succeeds
+A GitHub release can appear before its assets, npm packages, or Docker images.
+Select `Re-run failed jobs` on the original release run. Do not select `Re-run all jobs`. A new build can change the binaries after some archives or npm packages are published.
+The workflow downloads existing archives
+before calculating checksums and skips existing assets. Never replace a published tag.
+Older reruns stop before updating npm or GHCR tags if another release is now latest.
 
 The meta package should not be visible before its platform variants exist, otherwise npm installs can resolve an incomplete release.
 
@@ -257,8 +266,9 @@ Source: `.github/workflows/publish-docker.yml`
 
 Purpose:
 
+- run only on stable releases published by `bradsjm-releases[bot]`
 - checkout repository
-- resolve `v{version}` from `Cargo.toml`
+- resolve `v{version}` from `Cargo.toml` and verify the release tag matches it
 - use `docker/metadata-action` to generate image tags
 
 Current tags:
@@ -281,6 +291,7 @@ The jobs build separately so the final manifest can combine stable digests.
 
 Purpose:
 
+- verify the release is still the latest GitHub release before updating tags
 - read the digests produced by the architecture-specific jobs
 - create manifest lists for every resolved tag with `docker buildx imagetools create`
 
@@ -415,8 +426,8 @@ The repository can be partially validated locally with `act` and Docker or Podma
 
 Useful local checks:
 
-- `act -n workflow_dispatch -W .github/workflows/release.yml`
-- `act -n workflow_dispatch -W .github/workflows/publish-docker.yml`
+- `actionlint`
+- `act -n pull_request -W .github/workflows/release.yml`
 - `node scripts/test-npm-launcher.js`
 - `uv run --no-project --python 3.12 scripts/test_build_npm_packages.py` with npm 12.0.1 on `PATH`
 - GNU `cargo zigbuild` with the `.2.28` target suffix followed by Rocky Linux 8 `--help`
@@ -450,7 +461,7 @@ Required updates:
 3. update Docker image naming only through:
    - repository location
    - `.github/workflows/publish-docker.yml`
-4. restrict publishing to manual `workflow_dispatch` runs
+4. update the release app bot login in `.github/workflows/release.yml` and `.github/workflows/publish-docker.yml`, set the starting version in `.release-please-manifest.json`, and configure the release app, required status checks, and npm Trusted Publishing for the new repository
 5. keep version derivation from `Cargo.toml`
 6. keep platform payload publish order: platform tarballs first, meta tarball last
 7. keep Docker publishing isolated to `.github/workflows/publish-docker.yml`
