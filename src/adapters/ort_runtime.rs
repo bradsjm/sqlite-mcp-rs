@@ -218,8 +218,24 @@ fn extract_zip_bundle(bytes: &[u8], out_dir: &Path) -> AppResult<()> {
         let mut file = archive
             .by_index(idx)
             .map_err(|error| AppError::Dependency(format!("failed reading zip entry: {error}")))?;
-        let entry_path = Path::new(file.name());
-        let relative = strip_top_component(entry_path)?;
+        // Check the original path before ZIP normalizes roots and parent components.
+        let name = file.name().map_err(|error| {
+            AppError::Dependency(format!("failed reading zip entry name: {error}"))
+        })?;
+        if Path::new(name.as_ref())
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+        {
+            return Err(AppError::Dependency(
+                "unexpected path in zip archive".into(),
+            ));
+        }
+        // Apply ZIP's platform-specific filename checks before removing the bundle directory.
+        let entry_path = file
+            .enclosed_name()
+            .ok_or_else(|| AppError::Dependency("unexpected path in zip archive".into()))?;
+        // Keep the same directory layout as the tar installer.
+        let relative = strip_top_component(&entry_path)?;
         if relative.as_os_str().is_empty() {
             continue;
         }
@@ -269,4 +285,47 @@ fn strip_top_component(path: &Path) -> AppResult<PathBuf> {
     }
 
     Ok(relative)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io::{Cursor, Write};
+
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    use super::{AppError, extract_zip_bundle};
+
+    fn bundle(name: &str) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"runtime").unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn zip_extracts_files_below_the_bundle_directory() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        extract_zip_bundle(&bundle("bundle/lib/onnxruntime.dll"), &root).unwrap();
+        assert_eq!(
+            fs::read(root.join("lib/onnxruntime.dll")).unwrap(),
+            b"runtime"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn zip_rejects_unsafe_paths_before_creating_output() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        for name in ["../escape", "bundle/../escape", "/bundle/escape"] {
+            assert!(
+                matches!(
+                    extract_zip_bundle(&bundle(name), &root),
+                    Err(AppError::Dependency(_))
+                ),
+                "{name}"
+            );
+            assert!(!root.exists());
+        }
+    }
 }
