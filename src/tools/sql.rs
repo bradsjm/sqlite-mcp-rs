@@ -63,10 +63,10 @@ pub fn sql_query(
     }
 
     bind_params(&mut statement, params.as_ref())?;
+    // Own the column names before the row query borrows the statement mutably.
     let columns = statement
         .column_names()
-        .iter()
-        .map(|name| (*name).to_string())
+        .map(str::to_owned)
         .collect::<Vec<_>>();
     let mut column_names = HashSet::with_capacity(columns.len());
     for name in &columns {
