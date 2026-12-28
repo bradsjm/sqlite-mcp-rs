@@ -2,21 +2,21 @@ name: Release
 
 on:
   pull_request:
-  workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 env:
-  APP_NAME: sqlite-mcp-rs
   ZIG_VERSION: 0.15.2
 
 jobs:
   version:
+    if: github.event_name == 'pull_request' || (github.event.release.author.login == 'bradsjm-releases[bot]' && !github.event.release.prerelease)
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
-      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -44,9 +44,15 @@ jobs:
           fi
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+              echo "Expected a stable release tag matching Cargo.toml" >&2
+              exit 1
+            fi
+          fi
 
   validate:
+    needs: version
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -326,7 +332,7 @@ jobs:
           path: npm-dist/*
 
   smoke-gnu-model:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'release'
     needs:
       - package-npm
     strategy:
@@ -536,7 +542,8 @@ jobs:
         run: jq -e 'all(.[]; . == "success")' <<< "$RESULTS"
 
   publish:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'release'
+    concurrency: publish-npm
     permissions:
       contents: write
       id-token: write
@@ -573,6 +580,17 @@ jobs:
           name: npm-dist
           path: npm-dist
 
+      - name: Reuse archives from a partial upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME" --json assets > assets.json
+          for path in release/*.tar.xz release/*.zip; do
+            if jq -e --arg name "${path##*/}" 'any(.assets[]; .name == $name)' assets.json >/dev/null; then
+              gh release download "$GITHUB_REF_NAME" --pattern "${path##*/}" --dir release --clobber
+            fi
+          done
+
       - name: Write checksums
         shell: bash
         run: |
@@ -595,23 +613,15 @@ jobs:
             [ -f "$path" ] || { echo "Missing expected release file: $path"; exit 1; }
           done
 
-      - name: Write release notes
+      - name: Upload missing archives before their checksums
         shell: bash
         run: |
           set -euo pipefail
-          cat > release-notes.md <<EOF
-          ${APP_NAME} ${{ needs.version.outputs.version }}
-
-          Supported binaries:
-          - macOS: Apple Silicon and Intel
-          - Windows: x64
-          - Linux GNU: x64 and arm64 (glibc >= 2.28; vector tools and local embedding/reranking enabled)
-          - Linux musl: x64 and arm64 (vector tools enabled; local embedding/reranking unavailable)
-
-          Docker images:
-          - linux/amd64 (glibc runtime with local embeddings)
-          - linux/arm64 (glibc runtime with local embeddings)
-          EOF
+          for path in release/*.tar.xz release/*.zip release/*.sha256 release/sha256.sum; do
+            if ! jq -e --arg name "${path##*/}" 'any(.assets[]; .name == $name)' assets.json >/dev/null; then
+              gh release upload "$GITHUB_REF_NAME" "$path"
+            fi
+          done
 
       - uses: actions/setup-node@v6
         with:
@@ -625,6 +635,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Refuse stale reruns before changing npm dist-tags.
+          test "$(gh release view --json tagName --jq .tagName)" = "$GITHUB_REF_NAME"
           node - <<'NODE'
           const fs = require("fs");
           const { spawnSync } = require("child_process");
@@ -633,11 +645,15 @@ jobs:
             ...manifest.platform_packages.map((entry) => ({
               name: "@bradsjm/sqlite-mcp-rs",
               version: "${{ needs.version.outputs.version }}-" + entry.platform,
+              // Reserve latest for the installable meta package.
+              tag: entry.platform,
               tarball: entry.path,
             })),
             {
               name: manifest.meta_package.name,
               version: "${{ needs.version.outputs.version }}",
+              // Promote the stable version after every payload exists.
+              tag: "latest",
               tarball: manifest.meta_package.path,
             },
           ];
@@ -671,7 +687,7 @@ jobs:
               continue;
             }
 
-            const result = spawnSync("npm", ["publish", "--access", "public", "--provenance", "--tag", "latest", `./npm-dist/${pkg.tarball}`], {
+            const result = spawnSync("npm", ["publish", "--access", "public", "--provenance", "--tag", pkg.tag, `./npm-dist/${pkg.tarball}`], {
               stdio: "inherit",
             });
             if (result.status !== 0) {
@@ -679,13 +695,3 @@ jobs:
             }
           }
           NODE
-
-      - name: Create GitHub release
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh release create "${{ needs.version.outputs.tag }}" \
-            --target "${{ github.sha }}" \
-            --title "${{ needs.version.outputs.tag }}" \
-            --notes-file release-notes.md \
-            release/*
