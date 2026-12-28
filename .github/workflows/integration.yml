@@ -100,7 +100,7 @@ jobs:
         if: ${{ matrix.node-version == '24' }}
         uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.15"
 
       - name: Install pinned npm
         if: ${{ matrix.node-version == '24' }}
