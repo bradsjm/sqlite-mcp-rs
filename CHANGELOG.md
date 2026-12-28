@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.3](https://github.com/bradsjm/sqlite-mcp-rs/compare/v0.4.2...v0.4.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate rmcp to v2 [security] ([#5](https://github.com/bradsjm/sqlite-mcp-rs/issues/5)) ([1894ad0](https://github.com/bradsjm/sqlite-mcp-rs/commit/1894ad04760c03b7e491b475365423d86740e9db))
+* **deps:** update rust crate zip to v9 [security] ([#6](https://github.com/bradsjm/sqlite-mcp-rs/issues/6)) ([6a3020e](https://github.com/bradsjm/sqlite-mcp-rs/commit/6a3020eb198c626eb4fd6061b303167fdb06fcf5))
+
 ## [0.4.2](https://github.com/bradsjm/sqlite-mcp-rs/compare/v0.4.1...v0.4.2) (2026-12-28)
 
 
