@@ -23,6 +23,12 @@
     },
     {
       "matchManagers": ["cargo"],
+      "matchPackageNames": ["fastembed"],
+      "automerge": false,
+      "groupName": null
+    },
+    {
+      "matchManagers": ["cargo"],
       "matchCurrentVersion": "/^0\\./",
       "matchUpdateTypes": ["minor"],
       "automerge": false,
