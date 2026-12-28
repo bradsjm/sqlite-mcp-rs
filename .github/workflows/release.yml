@@ -1,11 +1,11 @@
 name: Release
 
 on:
+  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 env:
   APP_NAME: sqlite-mcp-rs
@@ -326,6 +326,7 @@ jobs:
           path: npm-dist/*
 
   smoke-gnu-model:
+    if: github.event_name == 'workflow_dispatch'
     needs:
       - package-npm
     strategy:
@@ -404,7 +405,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          - runner: macos-15
             alias_name: "@bradsjm/sqlite-mcp-rs-darwin-arm64"
             secondary_alias_name: ""
             expected_target: aarch64-apple-darwin
@@ -523,7 +524,22 @@ jobs:
               npx --no-install sqlite-mcp-rs --help >/dev/null
             '
 
+  release-checks:
+    name: Release checks
+    if: always() && github.event_name == 'pull_request'
+    needs: [version, validate, build-release-artifacts, package-npm, smoke-npm-native, smoke-npm-musl]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all release checks to pass
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: jq -e 'all(.[]; . == "success")' <<< "$RESULTS"
+
   publish:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
+      id-token: write
     needs:
       - version
       - build-release-artifacts

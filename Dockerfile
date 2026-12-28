@@ -17,7 +17,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 ARG CARGO_FEATURES="vector local-embeddings"
 COPY . .
-RUN cargo build --release --features "$CARGO_FEATURES"
+RUN cargo build --locked --release --features "$CARGO_FEATURES"
 
 FROM builder AS artifact
 RUN cp /app/target/release/sqlite-mcp-rs /sqlite-mcp-rs

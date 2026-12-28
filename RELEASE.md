@@ -41,12 +41,15 @@ These rules are the important part to copy into other MCP repositories.
 
 ### 1. Keep releases manual
 
-Both publishing workflows use `workflow_dispatch` only:
+Only `workflow_dispatch` can publish from these workflows:
 
 - `.github/workflows/release.yml`
 - `.github/workflows/publish-docker.yml`
 
-This keeps release state explicit and avoids accidental publishes from tags or branch pushes.
+On pull requests, `.github/workflows/release.yml` builds all seven archives and runs the npm smoke tests without publishing.
+On pull requests, `.github/workflows/integration.yml` builds and smoke-tests both Docker images locally on native runners without pushing.
+The `Release checks` job runs on pull requests and requires validation, archive builds, and npm smoke tests to pass.
+Real-model tests (`smoke-gnu-model`) run only on `workflow_dispatch` before `publish`.
 
 ### 2. Derive the version once from `Cargo.toml`
 
@@ -104,9 +107,9 @@ Docker images remain separate glibc artifacts built with `vector local-embedding
 
 ### 6. Keep Docker publishing separate from release artifact builds
 
-The release workflow builds all GitHub release and npm payloads directly on CI runners. The Docker publish workflow is separate and is the only workflow that builds and publishes container images.
+The release workflow builds all GitHub release and npm payloads directly on CI runners. The Docker publish workflow is separate and is the only workflow that publishes container images. Pull requests build and smoke-test both Docker images locally in `.github/workflows/integration.yml` without pushing.
 
-That keeps `release.yml` focused on release artifacts and keeps Docker concerns isolated in `publish-docker.yml`.
+That keeps `release.yml` focused on release artifacts and keeps Docker publishing isolated in `publish-docker.yml`.
 
 ## Files That Define the Release System
 
@@ -115,7 +118,7 @@ That keeps `release.yml` focused on release artifacts and keeps Docker concerns 
 | `.github/workflows/release.yml` | builds release archives, builds npm tarballs, runs smoke tests, creates GitHub release, publishes npm |
 | `.github/workflows/publish-docker.yml` | builds and publishes multi-arch GHCR images |
 | `.github/workflows/init-npm-placeholder.yml` | creates the initial npm package so Trusted Publishing can be configured |
-| `Dockerfile` | multi-stage Docker image build used by Docker publishing |
+| `Dockerfile` | multi-stage Docker image build used by pull-request checks and Docker publishing |
 | `scripts/package_release.py` | packages release archives and per-file checksums |
 | `scripts/build_npm_packages.py` | stages platform npm tarballs and the meta tarball |
 | `scripts/run-sqlite-mcp-glibc-baseline.sh` | runs release binaries in Rocky Linux 8 for glibc-floor integration tests |
@@ -136,8 +139,8 @@ Source: `.github/workflows/release.yml`
 2. `validate`
 3. `build-release-artifacts`
 4. `package-npm`
-5. `smoke-npm-native`, `smoke-npm-musl`, and `smoke-gnu-model`
-6. `publish`
+5. `smoke-npm-native`, `smoke-npm-musl`, and `smoke-gnu-model` (`workflow_dispatch` only)
+6. `release-checks` (`pull_request` only) or `publish` (`workflow_dispatch` only)
 
 ### `version`
 
@@ -214,7 +217,7 @@ That keeps npm and GitHub release payloads consistent.
 
 `smoke-npm-musl` repeats the Linux install with both payloads inside matching-architecture `node:24-alpine` containers and asserts the runtime selects musl.
 
-`smoke-gnu-model` extracts the exact GNU npm payload on both Linux architectures and runs the existing local-model inspector suite through Rocky Linux 8. Publication remains blocked until ONNX Runtime, embeddings, similarity search, and reranking succeed at the glibc floor.
+On `workflow_dispatch`, `smoke-gnu-model` extracts the exact GNU npm payload on both Linux architectures and runs the existing local-model inspector suite through Rocky Linux 8. Publication remains blocked until ONNX Runtime, embeddings, similarity search, and reranking succeed at the glibc floor.
 
 Windows arm64 is not part of the release or smoke matrix.
 
@@ -447,7 +450,7 @@ Required updates:
 3. update Docker image naming only through:
    - repository location
    - `.github/workflows/publish-docker.yml`
-4. keep manual-only triggers
+4. restrict publishing to manual `workflow_dispatch` runs
 5. keep version derivation from `Cargo.toml`
 6. keep platform payload publish order: platform tarballs first, meta tarball last
 7. keep Docker publishing isolated to `.github/workflows/publish-docker.yml`
