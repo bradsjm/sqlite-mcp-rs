@@ -923,7 +923,8 @@ impl SqliteMcpServer {
     }
 }
 
-#[tool_handler]
+// Reuse the server's configured router instead of rebuilding it for each request.
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for SqliteMcpServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(

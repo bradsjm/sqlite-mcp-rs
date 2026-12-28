@@ -19,7 +19,7 @@ local-embeddings = ["vector", "dep:fastembed", "dep:reqwest", "dep:flate2", "dep
 axum = "0.8.8"
 clap = { version = "4.6.0", features = ["derive"] }
 csv = "1.4.0"
-rmcp = { version = "1.3.0", features = ["server", "transport-io", "transport-streamable-http-server", "macros", "schemars"] }
+rmcp = { version = "2.0.0", features = ["server", "transport-io", "transport-streamable-http-server", "macros", "schemars"] }
 rusqlite = { version = "0.39.0", features = ["bundled"] }
 schemars = "1.2.1"
 serde = { version = "1.0.228", features = ["derive"] }
