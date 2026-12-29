@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.4](https://github.com/bradsjm/sqlite-mcp-rs/compare/v0.4.3...v0.4.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** update rust crate rusqlite to 0.44.0 ([#10](https://github.com/bradsjm/sqlite-mcp-rs/issues/10)) ([d6a5c28](https://github.com/bradsjm/sqlite-mcp-rs/commit/d6a5c2835a485ca5c69b534fe9beebaa2c75c242))
+* restore local model support with ONNX Runtime 1.23.2 ([#13](https://github.com/bradsjm/sqlite-mcp-rs/issues/13)) ([d4ad9eb](https://github.com/bradsjm/sqlite-mcp-rs/commit/d4ad9eb657383c49f16538418b7add9ddc468ece))
+
 ## [0.4.3](https://github.com/bradsjm/sqlite-mcp-rs/compare/v0.4.2...v0.4.3) (2026-12-28)
 
 
