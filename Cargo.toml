@@ -20,7 +20,7 @@ axum = "0.8.8"
 clap = { version = "4.6.0", features = ["derive"] }
 csv = "1.4.0"
 rmcp = { version = "2.0.0", features = ["server", "transport-io", "transport-streamable-http-server", "macros", "schemars"] }
-rusqlite = { version = "0.39.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 schemars = "1.2.1"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
