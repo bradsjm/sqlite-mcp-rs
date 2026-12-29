@@ -30,7 +30,8 @@ tokio = { version = "1.51.1", features = ["macros", "net", "rt-multi-thread", "s
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 uuid = { version = "1.23.0", features = ["v4", "serde"] }
-fastembed = { version = "5.13.1", optional = true, default-features = false, features = ["hf-hub-rustls-tls", "ort-load-dynamic"] }
+# FastEmbed 5.13.3 requires ONNX Runtime API 24; Intel macOS archives end at API 23.
+fastembed = { version = "=5.13.2", optional = true, default-features = false, features = ["hf-hub-rustls-tls", "ort-load-dynamic"] }
 sqlite-vec = { version = "0.1.9", optional = true }
 reqwest = { version = "0.13.2", optional = true, default-features = false, features = ["blocking", "rustls"] }
 flate2 = { version = "1.1.9", optional = true }

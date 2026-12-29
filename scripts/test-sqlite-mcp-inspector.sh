@@ -376,12 +376,18 @@ run_tests() {
       --method tools/call \
       --tool-name vector_status \
       --tool-arg "db_id=${active_db_id}" \
-      --tool-arg prewarm=true)
+      --tool-arg prewarm=true) || {
+      printf 'vector_status prewarm failed (first 4096 bytes): %.4096s\n' "$vector_status_json" >&2
+      exit 1
+    }
     assert_json "$vector_status_json" '
       (.isError != true)
       and ((.structuredContent.data // .data // .result.structuredContent.data // .result.data).embedding.ready == true)
       and ((.structuredContent.data // .data // .result.structuredContent.data // .result.data).reranker.ready == true)
-    '
+    ' || {
+      printf 'Expected embedding and reranker models to be ready (first 4096 bytes): %.4096s\n' "$vector_status_json" >&2
+      exit 1
+    }
 
     echo "Creating vector collection through MCP inspector"
     vector_create_json=$(run_inspector \

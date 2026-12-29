@@ -48,6 +48,7 @@ On `main`, Release Please uses the Rust strategy to update `Cargo.toml`, `Cargo.
 To activate automated releases, install the release app for this repository with read/write access to Contents, Issues, and Pull requests. Set the Actions secret `RELEASE_APP_PRIVATE_KEY`. Confirm npm Trusted Publishing for `release.yml`, set the Actions variable `RELEASE_APP_CLIENT_ID`, and run the `Release Please` workflow on `main`. Remove `RELEASE_APP_CLIENT_ID` to pause new releases. Cancel pending auto-merges and running publishers separately.
 
 Renovate groups and auto-merges compatible minor and patch updates on Mondays (UTC) after 7 days.
+FastEmbed updates stay ungrouped and require manual merge. Before you merge, check that all supported platforms have ONNX Runtime binaries for the required API version.
 Routine major updates require Dependency Dashboard approval. Major updates, Cargo 0.x minor updates,
 and Cargo 0.0.x patch updates stay ungrouped and require manual merge. Security updates skip the
 Monday schedule, update groups, the 7-day wait, and Dependency Dashboard approval, but keep the same merge rules.
