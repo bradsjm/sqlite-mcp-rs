@@ -53,9 +53,10 @@ Routine major updates require Dependency Dashboard approval. Major updates, Carg
 and Cargo 0.0.x patch updates stay ungrouped and require manual merge. Security updates skip the
 Monday schedule, update groups, the 7-day wait, and Dependency Dashboard approval, but keep the same merge rules.
 
-On pull requests, `.github/workflows/release.yml` builds all seven archives and runs the npm smoke tests without publishing.
+On pull requests, `.github/workflows/release.yml` builds and npm-smoke-tests the Linux and Windows targets without publishing.
+On releases, `.github/workflows/release.yml` also builds and npm-smoke-tests both macOS targets (`aarch64-apple-darwin` and `x86_64-apple-darwin`) and runs real-model tests (`smoke-gnu-model`) before `publish`.
 On pull requests, `.github/workflows/integration.yml` builds and smoke-tests both Docker images locally on native runners without pushing.
-The `Release checks` job runs on pull requests and requires validation, archive builds, and npm smoke tests to pass.
+The `Release checks` job runs on pull requests and requires validation, Linux and Windows archive builds, and their npm smoke tests to pass.
 Real-model tests (`smoke-gnu-model`) run only on releases before `publish`.
 
 ### 2. Derive the version once from `Cargo.toml`
@@ -188,13 +189,13 @@ Purpose:
 
 Current matrix:
 
-- `aarch64-apple-darwin` on `macos-15`
-- `x86_64-apple-darwin` on `macos-15-intel`
-- `x86_64-pc-windows-msvc` on `windows-2022`
-- `x86_64-unknown-linux-gnu.2.28` on `ubuntu-24.04`
-- `aarch64-unknown-linux-gnu.2.28` on `ubuntu-24.04-arm`
-- `x86_64-unknown-linux-musl` on `ubuntu-24.04`
-- `aarch64-unknown-linux-musl` on `ubuntu-24.04-arm`
+- `aarch64-apple-darwin` on `macos-15` (releases only)
+- `x86_64-apple-darwin` on `macos-15-intel` (releases only)
+- `x86_64-pc-windows-msvc` on `windows-2022` (pull requests and releases)
+- `x86_64-unknown-linux-gnu.2.28` on `ubuntu-24.04` (pull requests and releases)
+- `aarch64-unknown-linux-gnu.2.28` on `ubuntu-24.04-arm` (pull requests and releases)
+- `x86_64-unknown-linux-musl` on `ubuntu-24.04` (pull requests and releases)
+- `aarch64-unknown-linux-musl` on `ubuntu-24.04-arm` (pull requests and releases)
 
 Linux implementation details:
 
@@ -223,7 +224,7 @@ That keeps npm and GitHub release payloads consistent.
 
 ### Npm smoke gates
 
-`smoke-npm-native` installs the meta tarball, manually extracts the matching payload, and runs `npx --no-install sqlite-mcp-rs --help` on macOS arm64/x64, Windows x64, and GNU Linux arm64/x64. Linux rows install both same-CPU libc payloads and assert the real runtime selects GNU.
+`smoke-npm-native` installs the meta tarball, manually extracts the matching payload, and runs `npx --no-install sqlite-mcp-rs --help` on Windows x64 and GNU Linux arm64/x64. Releases also run macOS arm64 and x64. Linux rows install both same-CPU libc payloads and assert the real runtime selects GNU.
 
 `smoke-npm-musl` repeats the Linux install with both payloads inside matching-architecture `node:24-alpine` containers and asserts the runtime selects musl.
 

@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      builds: ${{ steps.matrix.outputs.builds }}
+      smoke: ${{ steps.matrix.outputs.smoke }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -50,6 +52,9 @@ jobs:
               exit 1
             fi
           fi
+
+      - id: matrix
+        run: python3 scripts/release_matrix.py >> "$GITHUB_OUTPUT"
 
   validate:
     needs: version
@@ -105,56 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            rust_target: aarch64-apple-darwin
-            build_target: aarch64-apple-darwin
-            binary_name: sqlite-mcp-rs
-            can_smoke: "true"
-            use_zigbuild: "false"
-            cargo_features: "vector local-embeddings"
-          - runner: macos-15-intel
-            rust_target: x86_64-apple-darwin
-            build_target: x86_64-apple-darwin
-            binary_name: sqlite-mcp-rs
-            can_smoke: "true"
-            use_zigbuild: "false"
-            cargo_features: "vector local-embeddings"
-          - runner: windows-2022
-            rust_target: x86_64-pc-windows-msvc
-            build_target: x86_64-pc-windows-msvc
-            binary_name: sqlite-mcp-rs.exe
-            can_smoke: "true"
-            use_zigbuild: "false"
-            cargo_features: "vector local-embeddings"
-          - runner: ubuntu-24.04
-            rust_target: x86_64-unknown-linux-gnu
-            build_target: x86_64-unknown-linux-gnu.2.28
-            binary_name: sqlite-mcp-rs
-            can_smoke: "true"
-            use_zigbuild: "true"
-            cargo_features: "vector local-embeddings"
-          - runner: ubuntu-24.04-arm
-            rust_target: aarch64-unknown-linux-gnu
-            build_target: aarch64-unknown-linux-gnu.2.28
-            binary_name: sqlite-mcp-rs
-            can_smoke: "true"
-            use_zigbuild: "true"
-            cargo_features: "vector local-embeddings"
-          - runner: ubuntu-24.04
-            rust_target: x86_64-unknown-linux-musl
-            build_target: x86_64-unknown-linux-musl
-            binary_name: sqlite-mcp-rs
-            can_smoke: "true"
-            use_zigbuild: "true"
-            cargo_features: "vector"
-          - runner: ubuntu-24.04-arm
-            rust_target: aarch64-unknown-linux-musl
-            build_target: aarch64-unknown-linux-musl
-            binary_name: sqlite-mcp-rs
-            can_smoke: "true"
-            use_zigbuild: "true"
-            cargo_features: "vector"
+        include: ${{ fromJSON(needs.version.outputs.builds) }}
     runs-on: ${{ matrix.runner }}
     env:
       CFLAGS: -Du_int8_t=uint8_t -Du_int16_t=uint16_t -Du_int64_t=uint64_t
@@ -254,7 +210,6 @@ jobs:
           fi
 
       - name: Smoke test binary
-        if: ${{ matrix.can_smoke == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -322,6 +277,7 @@ jobs:
           set -euo pipefail
           python scripts/build_npm_packages.py \
             --version "${{ needs.version.outputs.version }}" \
+            ${{ github.event_name == 'pull_request' && '--exclude-darwin' || '' }} \
             --artifacts-dir release \
             --output-dir npm-dist
 
@@ -405,32 +361,11 @@ jobs:
           retention-days: 7
 
   smoke-npm-native:
-    needs:
-      - package-npm
+    needs: [version, package-npm]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            alias_name: "@bradsjm/sqlite-mcp-rs-darwin-arm64"
-            secondary_alias_name: ""
-            expected_target: aarch64-apple-darwin
-          - runner: macos-15-intel
-            alias_name: "@bradsjm/sqlite-mcp-rs-darwin-x64"
-            secondary_alias_name: ""
-            expected_target: x86_64-apple-darwin
-          - runner: windows-2022
-            alias_name: "@bradsjm/sqlite-mcp-rs-win32-x64"
-            secondary_alias_name: ""
-            expected_target: x86_64-pc-windows-msvc
-          - runner: ubuntu-24.04
-            alias_name: "@bradsjm/sqlite-mcp-rs-linux-x64-gnu"
-            secondary_alias_name: "@bradsjm/sqlite-mcp-rs-linux-x64-musl"
-            expected_target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-24.04-arm
-            alias_name: "@bradsjm/sqlite-mcp-rs-linux-arm64-gnu"
-            secondary_alias_name: "@bradsjm/sqlite-mcp-rs-linux-arm64-musl"
-            expected_target: aarch64-unknown-linux-gnu
+        include: ${{ fromJSON(needs.version.outputs.smoke) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/setup-node@v6

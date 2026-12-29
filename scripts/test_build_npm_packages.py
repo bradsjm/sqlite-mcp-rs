@@ -153,6 +153,26 @@ class BuildNpmPackagesTest(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls._temporary_directory.cleanup()
 
+    def test_pr_packages_exclude_darwin_but_releases_require_it(self) -> None:
+        artifacts = self.root / "pr-archives"
+        output = self.root / "pr-packages"
+        artifacts.mkdir()
+        expected = {k: p for k, p in PLATFORMS.items() if p["os"] != "darwin"}
+        for platform in expected.values():
+            shutil.copy2(self.artifacts / platform["artifact"], artifacts)
+        command = [
+            sys.executable, str(GENERATOR), "--version", VERSION,
+            "--artifacts-dir", str(artifacts), "--output-dir", str(output),
+        ]
+        subprocess.run([*command, "--exclude-darwin"], check=True)
+        manifest = json.loads((output / "manifest.json").read_text())
+        self.assertEqual({p["platform"] for p in manifest["platform_packages"]}, set(expected))
+        meta = read_package_json(output / manifest["meta_package"]["path"])
+        self.assertEqual(set(meta["optionalDependencies"]), {p["alias"] for p in expected.values()})
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("apple-darwin", result.stderr)
+
     def test_generated_package_manifests(self) -> None:
         self.assertEqual(
             set(self.generated_manifest), {"platform_packages", "meta_package"}

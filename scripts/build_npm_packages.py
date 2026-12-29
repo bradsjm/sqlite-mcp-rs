@@ -75,11 +75,20 @@ PLATFORMS = {
 }
 
 
+def selected_platforms(exclude_darwin: bool) -> dict:
+    """Keep the release set complete unless PR validation explicitly omits Darwin."""
+    return {
+        key: platform for key, platform in PLATFORMS.items()
+        if not exclude_darwin or platform["os"] != "darwin"
+    }
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build npm meta and platform packages.")
     parser.add_argument("--version", required=True)
     parser.add_argument("--artifacts-dir", required=True)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--exclude-darwin", action="store_true")
     return parser.parse_args()
 
 
@@ -155,7 +164,8 @@ def stage_platform_package(
     return pack_npm_package(staging_dir, output_dir)
 
 
-def stage_meta_package(version: str, output_dir: Path) -> Path:
+def stage_meta_package(version: str, output_dir: Path, platforms: dict) -> Path:
+    """Reference only the platform packages staged for this run."""
     staging_dir = Path(tempfile.mkdtemp(prefix="sqlite-mcp-rs-meta-"))
     shutil.copytree(NPM_META_ROOT / "bin", staging_dir / "bin")
     shutil.copytree(NPM_META_ROOT / "lib", staging_dir / "lib")
@@ -166,7 +176,7 @@ def stage_meta_package(version: str, output_dir: Path) -> Path:
     package_json["version"] = version
     package_json["optionalDependencies"] = {
         platform["alias_name"]: f"npm:@bradsjm/sqlite-mcp-rs@{version}-{platform_key}"
-        for platform_key, platform in PLATFORMS.items()
+        for platform_key, platform in platforms.items()
     }
     write_json(staging_dir / "package.json", package_json)
     return pack_npm_package(staging_dir, output_dir)
@@ -179,13 +189,16 @@ def main() -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     manifest = {"platform_packages": [], "meta_package": None}
-    for platform_key, platform in PLATFORMS.items():
+    # Use the same target set for payloads and optional dependencies.
+    platforms = selected_platforms(args.exclude_darwin)
+    for platform_key, platform in platforms.items():
         tarball = stage_platform_package(args.version, artifacts_dir, output_dir, platform_key, platform)
         manifest["platform_packages"].append(
             {"alias_name": platform["alias_name"], "path": tarball.name, "platform": platform_key}
         )
 
-    meta_tarball = stage_meta_package(args.version, output_dir)
+    # Pack the launcher after all selected payloads succeed.
+    meta_tarball = stage_meta_package(args.version, output_dir, platforms)
     manifest["meta_package"] = {"name": "@bradsjm/sqlite-mcp-rs", "path": meta_tarball.name}
     write_json(output_dir / "manifest.json", manifest)
 
